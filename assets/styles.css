@@ -3097,18 +3097,6 @@ label.stitch-option-card:has(input:checked) .stitch-option-index {
   min-height: 126px;
 }
 
-.route-wrong-note .stitch-page-header > div {
-  display: none;
-}
-
-.route-wrong-note .stitch-filter-shell {
-  display: none;
-}
-
-.route-wrong-note .stitch-page-header:not(:has(.stitch-filter-shell)) {
-  display: none;
-}
-
 .route-progress .metric-box > span {
   font-size: 20px;
 }
