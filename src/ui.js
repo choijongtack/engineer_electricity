@@ -93,7 +93,11 @@ function typesetMath(root) {
     return;
   }
 
-  mathJax.typesetClear?.([root]);
+  const text = root.textContent || "";
+  if (!/\$|\\\(|\\\[/.test(text)) {
+    return;
+  }
+
   mathJax.typesetPromise([root]).catch((error) => {
     console.warn("수식 렌더링에 실패했습니다.", error);
   });
@@ -3107,6 +3111,7 @@ function renderStitchQuiz(data, progress, state) {
 }
 
 export async function renderApp(root, route, state, options = {}) {
+  window.MathJax?.typesetClear?.([root]);
   if (options.requireAuth) {
     root.innerHTML = renderAuthGate(state);
     return;
@@ -3115,6 +3120,7 @@ export async function renderApp(root, route, state, options = {}) {
   const data = await loadAllData();
   const progress = getProgress();
 
+  window.MathJax?.typesetClear?.([root]);
   switch (route) {
     case "concept":
       root.innerHTML = renderConcept(data, progress, state);
@@ -3657,7 +3663,7 @@ export async function handleUiAction(event, state, refresh) {
     }
 
     const data = await loadAllData();
-    const lessons = getLessonsBySubject(data, state.selectedSubjectId || "fire_theory");
+    const lessons = data.lessons;
     const items = getMemorizationItems(lessons);
     const item = items.find((entry) => entry.id === actionButton.dataset.itemId);
     if (!item) {
@@ -3705,7 +3711,7 @@ export async function handleUiAction(event, state, refresh) {
 
   if (action === "advance-memorization") {
     const data = await loadAllData();
-    const lessons = getLessonsBySubject(data, state.selectedSubjectId || "fire_theory");
+    const lessons = data.lessons;
     const items = getMemorizationItems(lessons);
     const item = items.find((entry) => entry.id === actionButton.dataset.itemId);
     if (!item) {
@@ -3815,8 +3821,7 @@ export async function handleUiAction(event, state, refresh) {
 
   if (action === "fill-hint") {
     const data = await loadAllData();
-    const lessons = getLessonsBySubject(data, state.selectedSubjectId || "fire_theory");
-    const items = getMemorizationItems(lessons);
+    const items = getMemorizationItems(data.lessons);
     const item = items.find((entry) => entry.id === (state.selectedMemorizationItemId || items[0]?.id));
     if (item) {
       window.alert(`힌트: ${item.hint}`);

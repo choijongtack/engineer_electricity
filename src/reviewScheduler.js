@@ -26,6 +26,32 @@ function buildReviewKey({ itemType, itemId, sourceType = "general", sourceId = "
   return `${itemType}:${itemId}:${sourceType}:${sourceId}`;
 }
 
+function parseReviewKey(queueId) {
+  if (typeof queueId !== "string") {
+    return null;
+  }
+  const parts = queueId.split(":");
+  if (parts.length !== 4 || parts.some((part) => !part)) {
+    return null;
+  }
+  return {
+    itemType: parts[0],
+    itemId: parts[1],
+    sourceType: parts[2],
+    sourceId: parts[3]
+  };
+}
+
+function canDeriveFieldsFromQueueId(queueId, { itemType, itemId, sourceType, sourceId }) {
+  if (typeof queueId !== "string") {
+    return false;
+  }
+  if ([itemType, itemId, sourceType, sourceId].some((part) => !part || String(part).includes(":"))) {
+    return false;
+  }
+  return queueId === buildReviewKey({ itemType, itemId, sourceType, sourceId });
+}
+
 function getIntervals(itemType, isCorrect) {
   const config = REVIEW_INTERVALS.question;
   return isCorrect ? config.correct : config.wrong;
@@ -57,24 +83,141 @@ export function ensureReviewShape(progress) {
   progress.itemReviewState ||= {};
 
   progress.reviewQueue = progress.reviewQueue
-    .map((item) => ({
-      queueId: item.queueId || buildReviewKey(item),
-      itemType: item.itemType || "question",
-      itemId: item.itemId || item.questionId,
-      subjectId: item.subjectId || "unknown-subject",
-      lessonId: item.lessonId || null,
-      sourceType: item.sourceType || "general",
-      sourceId: item.sourceId || item.subjectId || "general",
-      reason: item.reason || "spaced",
-      dueAt: item.dueAt || item.nextDueAt || null,
-      priority: typeof item.priority === "number" ? item.priority : 30,
-      status: item.status || "pending",
-      lastResult: item.lastResult || null,
-      scheduledAt: item.scheduledAt || item.updatedAt || null
-    }))
+    .map((item) => {
+      const parsed = parseReviewKey(item.queueId);
+      const itemType = item.itemType || parsed?.itemType || "question";
+      const itemId = item.itemId || item.questionId || parsed?.itemId;
+      const sourceType = item.sourceType || parsed?.sourceType || "general";
+      const sourceId = item.sourceId || parsed?.sourceId || item.subjectId || "general";
+      const subjectId = item.subjectId || (parsed ? sourceId : "unknown-subject");
+      const solved = itemId ? (progress.solvedQuestions?.[itemId] || null) : null;
+      const solvedDefaultResult = solved ? (solved.isCorrect ? "correct" : "wrong") : null;
+      const solvedDefaultAt = solved?.lastSolvedAt ?? null;
+
+      return {
+        queueId: item.queueId || buildReviewKey({ itemType, itemId, sourceType, sourceId }),
+        itemType,
+        itemId,
+        subjectId,
+        lessonId: item.lessonId !== undefined ? item.lessonId : (solved?.lessonId ?? null),
+        sourceType,
+        sourceId,
+        reason: item.reason || "spaced",
+        dueAt: item.dueAt !== undefined ? item.dueAt : (item.nextDueAt ?? null),
+        priority: typeof item.priority === "number" ? item.priority : 30,
+        status: item.status || "pending",
+        lastResult: item.lastResult !== undefined ? item.lastResult : solvedDefaultResult,
+        scheduledAt: item.scheduledAt !== undefined ? item.scheduledAt : (item.updatedAt ?? solvedDefaultAt)
+      };
+    })
     .filter((item) => item.itemType === "question");
 
+  const queueById = new Map(progress.reviewQueue.map((entry) => [entry.queueId, entry]));
+  for (const [queueId, rawState] of Object.entries(progress.itemReviewState)) {
+    if (!rawState || typeof rawState !== "object") {
+      continue;
+    }
+    const parsed = parseReviewKey(queueId);
+    const qItem = queueById.get(queueId) || null;
+    const itemType = rawState.itemType || parsed?.itemType || qItem?.itemType || "question";
+    const itemId = rawState.itemId || parsed?.itemId || qItem?.itemId || null;
+    const sourceType = rawState.sourceType || parsed?.sourceType || qItem?.sourceType || "general";
+    const sourceId = rawState.sourceId || parsed?.sourceId || qItem?.sourceId || "general";
+    const subjectId = rawState.subjectId || qItem?.subjectId || (parsed ? sourceId : "unknown-subject");
+    const solved = itemId ? (progress.solvedQuestions?.[itemId] || null) : null;
+    const solvedDefaultResult = solved ? (solved.isCorrect ? "correct" : "wrong") : null;
+    const solvedDefaultAt = solved?.lastSolvedAt ?? null;
+
+    progress.itemReviewState[queueId] = {
+      itemType,
+      itemId,
+      subjectId,
+      lessonId: rawState.lessonId !== undefined ? rawState.lessonId : (qItem?.lessonId ?? solved?.lessonId ?? null),
+      sourceType,
+      sourceId,
+      streak: typeof rawState.streak === "number" ? rawState.streak : 0,
+      lapseCount: typeof rawState.lapseCount === "number" ? rawState.lapseCount : 0,
+      reviewStep: typeof rawState.reviewStep === "number" ? rawState.reviewStep : 0,
+      lastResult: rawState.lastResult !== undefined ? rawState.lastResult : (qItem?.lastResult ?? solvedDefaultResult),
+      lastReviewedAt: rawState.lastReviewedAt !== undefined ? rawState.lastReviewedAt : (qItem?.scheduledAt ?? solvedDefaultAt),
+      lastReviewMode: rawState.lastReviewMode ?? null,
+      nextDueAt: rawState.nextDueAt !== undefined ? rawState.nextDueAt : (qItem?.dueAt ?? null),
+      completedAt: rawState.completedAt ?? null
+    };
+  }
+
   return progress;
+}
+
+/**
+ * Strip reconstructible defaults/duplicates from reviewQueue and itemReviewState for compact storage.
+ */
+export function compactReviewStateForStorage(progress) {
+  const reviewQueue = (progress.reviewQueue || []).map((item) => {
+    const compact = { queueId: item.queueId, itemId: item.itemId };
+    const canParse = canDeriveFieldsFromQueueId(item.queueId, item);
+    if (!canParse) {
+      compact.itemType = item.itemType;
+      compact.sourceType = item.sourceType;
+      compact.sourceId = item.sourceId;
+    }
+    if (!canParse || item.subjectId !== item.sourceId) {
+      compact.subjectId = item.subjectId;
+    }
+    const solved = item.itemId ? (progress.solvedQuestions?.[item.itemId] || null) : null;
+    const solvedDefaultResult = solved ? (solved.isCorrect ? "correct" : "wrong") : null;
+    const solvedDefaultAt = solved?.lastSolvedAt ?? null;
+    const defaultLessonId = solved?.lessonId ?? null;
+
+    if (item.lessonId !== defaultLessonId) compact.lessonId = item.lessonId;
+    if (item.reason !== "spaced") compact.reason = item.reason;
+    if (item.dueAt !== null) compact.dueAt = item.dueAt;
+    if (item.priority !== 30) compact.priority = item.priority;
+    if (item.status !== "pending") compact.status = item.status;
+    if (item.lastResult !== solvedDefaultResult) compact.lastResult = item.lastResult;
+    if (item.scheduledAt !== solvedDefaultAt) compact.scheduledAt = item.scheduledAt;
+
+    return compact;
+  });
+
+  const queueById = new Map((progress.reviewQueue || []).map((entry) => [entry.queueId, entry]));
+  const itemReviewState = {};
+  for (const [queueId, state] of Object.entries(progress.itemReviewState || {})) {
+    if (!state || typeof state !== "object") {
+      continue;
+    }
+    const compact = {};
+    const qItem = queueById.get(queueId) || null;
+    const canParse = canDeriveFieldsFromQueueId(queueId, state);
+    if (!canParse) {
+      compact.itemType = state.itemType;
+      compact.itemId = state.itemId;
+      compact.sourceType = state.sourceType;
+      compact.sourceId = state.sourceId;
+    }
+    const defaultSubjectId = qItem?.subjectId || (canParse ? state.sourceId : "unknown-subject");
+    if (state.subjectId !== defaultSubjectId) {
+      compact.subjectId = state.subjectId;
+    }
+    const solved = state.itemId ? (progress.solvedQuestions?.[state.itemId] || null) : null;
+    const solvedDefaultResult = solved ? (solved.isCorrect ? "correct" : "wrong") : null;
+    const solvedDefaultAt = solved?.lastSolvedAt ?? null;
+    const defaultLessonId = qItem?.lessonId ?? solved?.lessonId ?? null;
+
+    if (state.lessonId !== defaultLessonId) compact.lessonId = state.lessonId;
+    if (state.streak !== 0) compact.streak = state.streak;
+    if (state.lapseCount !== 0) compact.lapseCount = state.lapseCount;
+    if (state.reviewStep !== 0) compact.reviewStep = state.reviewStep;
+    if (state.lastResult !== (qItem?.lastResult ?? solvedDefaultResult)) compact.lastResult = state.lastResult;
+    if (state.lastReviewedAt !== (qItem?.scheduledAt ?? solvedDefaultAt)) compact.lastReviewedAt = state.lastReviewedAt;
+    if (state.lastReviewMode !== null) compact.lastReviewMode = state.lastReviewMode;
+    if (state.nextDueAt !== (qItem?.dueAt ?? null)) compact.nextDueAt = state.nextDueAt;
+    if (state.completedAt !== null) compact.completedAt = state.completedAt;
+
+    itemReviewState[queueId] = compact;
+  }
+
+  return { reviewQueue, itemReviewState };
 }
 
 export function scheduleReview(progress, metadata) {

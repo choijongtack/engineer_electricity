@@ -1,4 +1,4 @@
-import { ensureReviewShape, scheduleReview } from "./reviewScheduler.js";
+import { compactReviewStateForStorage, ensureReviewShape, scheduleReview } from "./reviewScheduler.js";
 import { queueProgressSync } from "./cloudSync.js";
 
 const PROGRESS_STORAGE_KEY = "jt-academy-fire-progress";
@@ -22,13 +22,48 @@ function readStoredProgress() {
   }
 }
 
-function writeStoredProgress(progress) {
+/**
+ * Strip reconstructible defaults/duplicates so 4,720-question progress fits comfortably within localStorage's 5 MiB quota.
+ */
+export function compactProgressForStorage(progress) {
+  if (!progress || typeof progress !== "object") {
+    return progress;
+  }
+
+  const solvedQuestions = {};
+  for (const [questionId, entry] of Object.entries(progress.solvedQuestions || {})) {
+    if (!entry || typeof entry !== "object") {
+      continue;
+    }
+    const compactEntry = {};
+    for (const [key, value] of Object.entries(entry)) {
+      if (key === "questionId" && value === questionId) continue;
+      if (key === "attempts" && value === 1) continue;
+      if (key === "wrongCount" && value === 0) continue;
+      if (key === "lastSourceType" && value === "subject-quiz") continue;
+      if (key === "lessonId" && value === null) continue;
+      compactEntry[key] = value;
+    }
+    solvedQuestions[questionId] = compactEntry;
+  }
+
+  const compactReview = compactReviewStateForStorage(progress);
+  return {
+    ...progress,
+    solvedQuestions,
+    reviewQueue: compactReview.reviewQueue,
+    itemReviewState: compactReview.itemReviewState
+  };
+}
+
+function writeStoredProgress(progress, preCompacted = null) {
   if (typeof window === "undefined" || !window.localStorage) {
     return;
   }
 
   try {
-    window.localStorage.setItem(PROGRESS_STORAGE_KEY, JSON.stringify(progress));
+    const compacted = preCompacted || compactProgressForStorage(progress);
+    window.localStorage.setItem(PROGRESS_STORAGE_KEY, JSON.stringify(compacted));
   } catch (error) {
     console.warn("Progress could not be saved locally.", error);
   }
@@ -94,6 +129,17 @@ function ensureProgressShape(progress) {
     };
     progress.dailyStudySession = null;
   }
+  for (const [questionId, entry] of Object.entries(progress.solvedQuestions)) {
+    if (!entry || typeof entry !== "object") {
+      continue;
+    }
+    entry.questionId ||= questionId;
+    if (typeof entry.attempts !== "number") entry.attempts = 1;
+    if (typeof entry.wrongCount !== "number") entry.wrongCount = 0;
+    entry.lastSourceType ||= "subject-quiz";
+    if (!("lessonId" in entry)) entry.lessonId = null;
+  }
+
   ensureReviewShape(progress);
 
   progress.wrongAnswers = progress.wrongAnswers.map((item) => ({
@@ -144,8 +190,9 @@ export function saveProgress(progress) {
   ensureProgressShape(progress);
   progress.lastAccessAt = nowIso();
   progressState = progress;
-  writeStoredProgress(progress);
-  queueProgressSync(progress);
+  const compacted = compactProgressForStorage(progress);
+  writeStoredProgress(progress, compacted);
+  queueProgressSync(compacted);
   return progress;
 }
 

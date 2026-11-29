@@ -117,7 +117,30 @@ export function getUnlockedSubjectIds(data, progress) {
   }
 
   const currentIndex = orderedSubjects.findIndex((subject) => subject.id === currentSubject.id);
-  return orderedSubjects.slice(0, currentIndex + 1).map((subject) => subject.id);
+  const unlocked = new Set(orderedSubjects.slice(0, currentIndex + 1).map((subject) => subject.id));
+
+  const durationDays = progress.studyPlan?.durationDays === 60 ? 60 : 30;
+  const routeType = durationDays === 60 ? "60_day" : "30_day";
+  const activeDayNo = Number(progress.currentDailyTarget?.dayNo || 1);
+  const activePath = (data.learningPaths || []).find(
+    (path) => (path.route_type === routeType || path.route_id?.includes(String(durationDays)))
+      && Number(path.day_no) === activeDayNo
+  );
+  for (const subjectId of activePath?.subject_ids || []) {
+    unlocked.add(subjectId);
+  }
+
+  const sessionLessonId = progress.dailyStudySession?.lessonId;
+  if (sessionLessonId) {
+    const sessionLesson = data.lessons.find((lesson) => lesson.id === sessionLessonId);
+    if (sessionLesson?.subjectId) {
+      unlocked.add(sessionLesson.subjectId);
+    }
+  }
+
+  return orderedSubjects
+    .filter((subject) => unlocked.has(subject.id))
+    .map((subject) => subject.id);
 }
 
 export function canStartMockExam(data, progress) {
