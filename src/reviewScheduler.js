@@ -153,7 +153,7 @@ export function scheduleReview(progress, metadata) {
       scheduledAt: reviewedAt
     });
   } else {
-    const dueAt = dueInDays === 0 ? startOfDayIso(reviewedAt) : addDays(reviewedAt, dueInDays);
+    const dueAt = startOfDayIso(dueInDays === 0 ? reviewedAt : addDays(reviewedAt, dueInDays));
     state.nextDueAt = dueAt;
     upsertQueueItem(progress, {
       queueId,

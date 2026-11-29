@@ -100,7 +100,7 @@ export function isSubjectFullyComplete(data, progress, subjectId) {
 
 export function getCurrentSubject(data, progress) {
   const orderedSubjects = getOrderedSubjects(data);
-  return orderedSubjects.find((subject) => !isSubjectFullyComplete(data, progress, subject.id)) || orderedSubjects[0] || null;
+  return orderedSubjects.find((subject) => !isSubjectFullyComplete(data, progress, subject.id)) || null;
 }
 
 export function getNextSubject(data, subjectId) {

@@ -568,7 +568,14 @@ async function startDailyLearning(data, progress, state) {
   if (!questionIds.length) {
     clearDailyStudySession();
     markLessonQuizCompleted(lesson.id);
-    maybeCompleteCurrentDailyTarget(data, getProgress());
+    const updatedProgress = maybeCompleteCurrentDailyTarget(data, getProgress());
+    const nextDailyLesson = dailyLessons.find(
+      (entry) => entry.id !== lesson.id && !isLessonFullyComplete(updatedProgress, entry)
+    );
+    if (nextDailyLesson) {
+      await startDailyLearning(data, updatedProgress, state);
+      return;
+    }
     navigate("home");
     return;
   }
@@ -662,7 +669,7 @@ function advanceToNextSubjectOrMock(data, progress, state, subjectId) {
 
 function completeLessonQuizFlow(data, progress, state, lesson) {
   markLessonQuizCompleted(lesson.id);
-  const nextProgress = getProgress();
+  const nextProgress = maybeCompleteCurrentDailyTarget(data, getProgress());
   const nextLesson = getNextLessonInSubject(data, nextProgress, lesson.subjectId);
 
   if (nextLesson) {
@@ -698,7 +705,7 @@ function getSubjectProgressSummary(data, progress, subjectId) {
 }
 
 function computeStats(data, progress) {
-  const completedCount = data.lessons.filter((lesson) => isLessonMemorizationPassed(progress, lesson.id)).length;
+  const completedCount = data.lessons.filter((lesson) => isLessonFullyComplete(progress, lesson)).length;
   const lessonProgress = data.lessons.length ? (completedCount / data.lessons.length) * 100 : 0;
   const solvedRecords = Object.values(progress.solvedQuestions);
   const correctCount = solvedRecords.filter((item) => item.isCorrect).length;
@@ -1196,7 +1203,7 @@ function renderMemorization(data, progress, state) {
             <button class="ghost-action-button" data-action="fill-hint">힌트 보기</button>
             ${result ? `<button class="ghost-action-button" data-action="advance-memorization" data-item-id="${activeItem.id}">다음 문제</button>` : ""}
           </div>
-          ${activeItem.acceptableAnswers?.length ? `<p class="helper-text">허용 답안: ${activeItem.acceptableAnswers.join(", ")}</p>` : ""}
+          ${result && activeItem.acceptableAnswers?.length ? `<p class="helper-text">허용 답안: ${activeItem.acceptableAnswers.join(", ")}</p>` : ""}
           ${
             result
               ? `
@@ -1316,7 +1323,7 @@ function renderMockExam(data, progress, state) {
     `
       <section class="exam-top-grid">
         <div><strong>${activeExam.questions.length}</strong><span>전체 문항</span></div>
-        <div><strong>${answeredCount}</strong><span>응답 완료</span></div>
+        <div><strong data-exam-answered-count>${answeredCount}</strong><span>응답 완료</span></div>
         <div><strong>${remaining}분</strong><span>남은 시간</span></div>
         <div><strong>${activeExam.title}</strong><span>시험명</span></div>
       </section>
@@ -1360,9 +1367,9 @@ function renderMockExam(data, progress, state) {
           <section class="summary-card">
             <h3>응시 진행률</h3>
             <div class="progress-track">
-              <span style="width:${activeExam.questions.length ? (answeredCount / activeExam.questions.length) * 100 : 0}%"></span>
+              <span data-exam-progress-bar style="width:${activeExam.questions.length ? (answeredCount / activeExam.questions.length) * 100 : 0}%"></span>
             </div>
-            <p>${answeredCount}/${activeExam.questions.length} 문항 응답</p>
+            <p data-exam-progress-text>${answeredCount}/${activeExam.questions.length} 문항 응답</p>
           </section>
         </aside>
       </section>
@@ -1454,7 +1461,7 @@ function renderSettings(data, progress) {
 
         <aside class="summary-card">
           <h3>저장 위치</h3>
-          <code>Firestore: users/{사용자UID}/progress/app</code>
+          <code>${cloud.configured && cloud.user ? "Firestore (users/{사용자UID}/progress/app) + localStorage" : "브라우저 localStorage (jt-academy-fire-progress)"}</code>
         </aside>
       </section>
     `
@@ -1801,6 +1808,7 @@ function renderProgress(data, progress) {
   const subjectAccuracies = computeSubjectAccuracyRows(data, progress);
   const currentSubject = getCurrentSubject(data, progress);
   const planSummary = buildStudyPlanSummary(data, progress);
+  const mockExams = Array.isArray(data.mockExam) ? data.mockExam : [data.mockExam];
 
   return layout(
     "학습 현황",
@@ -1836,7 +1844,7 @@ function renderProgress(data, progress) {
         </div>
         <div class="subject-accuracy-grid">
           <article class="subject-score-card"><strong>총 기출 목표</strong><p>${planSummary.totalQuestions}</p><span>30일·60일 동일 총량</span></article>
-          <article class="subject-score-card"><strong>오늘 신규 권장</strong><p>${planSummary.recommendedNewQuestions}</p><span>복습량 반영</span></article>
+          <article class="subject-score-card"><strong>오늘 신규 권장</strong><p>${planSummary.recommendedNewQuestions}</p><span>오늘 남은 권장량</span></article>
           <article class="subject-score-card"><strong>오늘 복습 물량</strong><p>${planSummary.dueReviewCount}</p><span>기출 복습 기준</span></article>
           <article class="subject-score-card"><strong>주간 lesson pace</strong><p>${planSummary.weeklyLessons}</p><span>${planSummary.daysPerLesson}일에 1개 pace</span></article>
         </div>
@@ -1877,15 +1885,18 @@ function renderProgress(data, progress) {
             progress.mockExamHistory.length
               ? progress.mockExamHistory
                   .map(
-                    (result) => `
+                    (result) => {
+                      const examTitle = mockExams.find((exam) => exam.id === result.examId)?.title || result.examId;
+                      return `
                       <div class="history-row">
                         <div>
-                          <strong>${result.examId}</strong>
+                          <strong>${escapeHtml(examTitle)}</strong>
                           <p>${formatDateTime(result.submittedAt)}</p>
                         </div>
                         <strong>${result.score}점 / ${result.correctCount}/${result.totalQuestions}</strong>
                       </div>
-                    `
+                    `;
+                    }
                   )
                   .join("")
               : "<div class='empty-panel'>아직 제출한 모의고사 결과가 없습니다.</div>"
@@ -1990,6 +2001,10 @@ function renderAuthNotice() {
 }
 
 function layout(title, activeRoute, body, meta = "") {
+  const cloud = getCloudAuthState();
+  const storageSummary = cloud.configured && cloud.user
+    ? "학습 기록은 로그인한 Firebase 계정과 브라우저에 저장됩니다."
+    : "학습 기록은 이 브라우저(localStorage)에 저장됩니다.";
   return `
     <div class="stitch-shell route-${activeRoute}">
       <aside class="stitch-sidebar">
@@ -2011,7 +2026,7 @@ function layout(title, activeRoute, body, meta = "") {
             .join("")}
         </nav>
         <div class="stitch-sidebar-footer">
-          <p>학습 기록은 로그인한 Firebase 계정에 저장됩니다.</p>
+          <p>${storageSummary}</p>
         </div>
       </aside>
       <div class="stitch-main">
@@ -2287,22 +2302,28 @@ function renderStageOneHome(data, progress) {
     path.route_type === planSummary.routeType || path.route_id?.includes(String(planSummary.durationDays))
   );
   const currentWeekStart = Math.floor((Number(dailyTarget.dayNo) - 1) / 7) * 7 + 1;
-  const weekTargets = weekLabels.map((label, index) => {
-    const dayNo = currentWeekStart + index;
-    const path = planPaths.find((entry) => Number(entry.day_no) === dayNo);
-    const questionIds = [...new Set(path?.question_ids || [])];
-    const plannedCount = questionIds.length;
-    const completedQuestions = questionIds.filter((questionId) => progress.solvedQuestions?.[questionId]).length;
-    const completedCount = completedQuestions;
-    const completionRate = plannedCount ? Math.round((completedCount / plannedCount) * 100) : 0;
-    return { label, dayNo, plannedCount, completedCount, completionRate };
-  });
+  const weekTargets = weekLabels
+    .map((label, index) => {
+      const dayNo = currentWeekStart + index;
+      if (dayNo > planSummary.durationDays) {
+        return null;
+      }
+      const path = planPaths.find((entry) => Number(entry.day_no) === dayNo);
+      const questionIds = [...new Set(path?.question_ids || [])];
+      const plannedCount = questionIds.length;
+      const completedQuestions = questionIds.filter((questionId) => progress.solvedQuestions?.[questionId]).length;
+      const completedCount = completedQuestions;
+      const completionRate = plannedCount ? Math.round((completedCount / plannedCount) * 100) : 0;
+      return { label, dayNo, plannedCount, completedCount, completionRate };
+    })
+    .filter(Boolean);
   const weeklyQuestionCount = weekTargets.reduce((total, target) => total + target.plannedCount, 0);
   const weeklyBars = weekTargets
     .map((target) => {
       const height = target.plannedCount ? target.completionRate : 0;
-      const title = `DAY ${target.dayNo}: ${target.completedCount}/${target.plannedCount} lesson 완료 (${target.completionRate}%)`;
-      return `<span class="stage1-week-bar" title="${title}" aria-label="${title}" style="--stage1-bar-height:${height}%;--stage1-completion:${target.completionRate}%"><i></i><small>${target.label}</small><em>${target.completedCount}/${target.plannedCount}</em><b>${target.completionRate}%</b></span>`;
+      const barState = target.completionRate >= 100 ? "complete" : target.completionRate > 0 ? "partial" : "empty";
+      const title = `DAY ${target.dayNo}: ${target.completedCount}/${target.plannedCount}문항 완료 (${target.completionRate}%)`;
+      return `<span class="stage1-week-bar" data-state="${barState}" title="${title}" aria-label="${title}" style="--stage1-bar-height:${height}%;--stage1-completion:${target.completionRate}%"><i></i><small>${target.label}</small><em>${target.completedCount}/${target.plannedCount}</em><b>${target.completionRate}%</b></span>`;
     })
     .join("");
 /*
@@ -2316,7 +2337,13 @@ function renderStageOneHome(data, progress) {
       <b>${isLessonFullyComplete(progress, lesson) ? "완료" : "진행"}</b>
     </button>
   `).join("");
-  const selectedReviewItems = buildMixedReviewItems(data, progress);
+  const currentTarget = progress.currentDailyTarget || {};
+  const scopedTargetReviewQueueIds = currentTarget.targetReviewQueueIds?.length
+    ? currentTarget.targetReviewQueueIds
+    : null;
+  const selectedReviewItems = buildMixedReviewItems(data, progress, {
+    targetReviewQueueIds: scopedTargetReviewQueueIds
+  });
   const reviewSelectionCounts = {
     wrong: selectedReviewItems.filter((item) => item.reason === "wrong").length,
     frequent: selectedReviewItems.filter((item) => item.reason === "frequent").length,
@@ -2324,12 +2351,11 @@ function renderStageOneHome(data, progress) {
   };
   const dayNo = dailyTarget.dayNo;
   const nextDayNo = Math.min(dayNo + 1, planSummary.durationDays);
-  const currentTarget = progress.currentDailyTarget || {};
   const currentTargetCompleted = Boolean(currentTarget.completedAt)
     && Number(currentTarget.dayNo) === Number(dayNo)
     && currentTarget.durationDays === planSummary.durationDays;
   const hasDueReviews = !currentTargetCompleted && selectedReviewItems.length > 0;
-  const reviewComplete = learningComplete && !hasDueReviews && currentTargetCompleted;
+  const reviewComplete = learningComplete && !hasDueReviews;
   const reviewReady = learningComplete && hasDueReviews;
   const canStartNextDay = learningComplete && reviewComplete && dayNo < planSummary.durationDays;
   const learningActionButtons = learningComplete
@@ -2383,7 +2409,7 @@ function renderStageOneHome(data, progress) {
         </article>
         <article class="stage1-kpi">
           <span>오늘 복습 문제</span>
-          <div class="stage1-kpi-value"><strong>${stats.dueReviewCount}</strong><small>개 문항</small></div>
+          <div class="stage1-kpi-value"><strong>${selectedReviewItems.length}</strong><small>개 문항</small></div>
           <p>지금 바로 처리하세요.</p>
         </article>
         <article class="stage1-kpi">
@@ -2672,6 +2698,9 @@ function renderStitchWrongNoteLegacy(data, progress, state) {
 
 function getWrongNoteFilteredQuestions(data, progress, state) {
   const storedQuestionIds = new Set(progress.wrongNoteQuestionIds || []);
+  const mockExamWrongIds = state.wrongNoteScope === "mock-exam"
+    ? new Set(getPendingWrongAnswers(progress, { sourceType: MOCK_EXAM_SOURCE }).map((item) => item.questionId))
+    : null;
   const selectedSubjectId = state.wrongNoteSubjectId || "all";
   const selectedLessonId = state.wrongNoteLessonId || "all";
   const lessonQuestionIds = selectedLessonId === "all"
@@ -2680,6 +2709,9 @@ function getWrongNoteFilteredQuestions(data, progress, state) {
 
   return data.questions.filter((question) => {
     if (!storedQuestionIds.has(question.id)) {
+      return false;
+    }
+    if (mockExamWrongIds && !mockExamWrongIds.has(question.id)) {
       return false;
     }
     if (selectedSubjectId !== "all" && question.subjectId !== selectedSubjectId) {
@@ -2694,6 +2726,7 @@ function getWrongNoteFilteredQuestions(data, progress, state) {
 
 function renderStitchWrongNote(data, progress, state) {
   const wrongNoteIds = progress.wrongNoteQuestionIds || [];
+  const isMockExamScope = state.wrongNoteScope === "mock-exam";
   const selectedSubjectId = state.wrongNoteSubjectId || "all";
   const selectedLessonId = state.wrongNoteLessonId || "all";
   const subjectIdsWithWrongNotes = new Set(
@@ -2736,8 +2769,8 @@ function renderStitchWrongNote(data, progress, state) {
                   data-question-id="${question.id}"
                   data-question-ids="${filteredQuestionIds.join(",")}"
                   data-subject-id="${question.subjectId}"
-                  data-source-type="${SUBJECT_QUIZ_SOURCE}"
-                  data-source-id="${question.subjectId}"
+                  data-source-type="${isMockExamScope ? MOCK_EXAM_SOURCE : SUBJECT_QUIZ_SOURCE}"
+                  data-source-id="${isMockExamScope ? (solvedEntry?.lastSourceId || question.subjectId) : question.subjectId}"
                   data-lesson-id="${lesson?.id || ""}"
                 >
                   다시 풀기
@@ -2756,13 +2789,16 @@ function renderStitchWrongNote(data, progress, state) {
     `
       <section class="stitch-page-header">
         <div>
-          <div class="stitch-badge">Wrong Note</div>
-          <h3>오답노트</h3>
-          <p>틀린 기출문제 ID만 따로 저장하고, 선택한 과목과 Lesson 범위의 오답만 다시 풉니다.</p>
+          <div class="stitch-badge">${isMockExamScope ? "Mock Exam Wrong Note" : "Wrong Note"}</div>
+          <h3>${isMockExamScope ? "모의고사 오답노트" : "오답노트"}</h3>
+          <p>${isMockExamScope ? "최근 모의고사에서 틀린 문제만 모아 다시 풉니다." : "틀린 기출문제 ID만 따로 저장하고, 선택한 과목과 Lesson 범위의 오답만 다시 풉니다."}</p>
         </div>
-        <button class="stitch-primary-button" data-action="review-wrong-answer" data-question-ids="${filteredQuestionIds.join(",")}" ${filteredQuestionIds.length ? "" : "disabled"}>
-          선택 범위 재학습
-        </button>
+        <div class="inline-actions">
+          ${isMockExamScope ? `<button class="stitch-secondary-button" type="button" data-action="clear-wrong-note-scope">전체 오답노트 보기</button>` : ""}
+          <button class="stitch-primary-button" data-action="review-wrong-answer" data-question-ids="${filteredQuestionIds.join(",")}" ${filteredQuestionIds.length ? "" : "disabled"}>
+            선택 범위 재학습
+          </button>
+        </div>
       </section>
 
       <section class="stitch-kpi-grid">
@@ -2867,8 +2903,11 @@ function renderStitchQuiz(data, progress, state) {
           : "선택한 과목의 기출을 자유롭게 확인합니다.";
   const sessionQuestionIds = state.quizSession?.totalQuestionIds || state.quizSession?.questionIds || [];
   const queueSize = sessionQuestionIds.length || 1;
+  const remainingCount = state.quizSession?.questionIds?.length || queueSize;
   const currentQuestionIndex = sessionQuestionIds.indexOf(activeQuestion.id);
-  const progressPosition = currentQuestionIndex >= 0 ? currentQuestionIndex + 1 : 1;
+  const progressPosition = sessionMode === "review-queue"
+    ? Math.min(queueSize, Math.max(1, queueSize - remainingCount + 1))
+    : currentQuestionIndex >= 0 ? currentQuestionIndex + 1 : 1;
   const dailyTarget = buildStudyPlanSummary(data, progress).dailyTarget;
   const dailyQuestionIds = sessionMode === "lesson-quiz" ? dailyTarget.questionIds || [] : [];
   const solvedDailyQuestionIds = dailyQuestionIds.filter((questionId) => progress.solvedQuestions?.[questionId]);
@@ -2942,8 +2981,8 @@ function renderStitchQuiz(data, progress, state) {
         </article>
         <article class="stitch-kpi-card">
           <span>예상 시간</span>
-          <strong>${Math.max(3, queueSize * 2)}분</strong>
-          <p>현재 세션 기준</p>
+          <strong>${Math.max(3, remainingCount * 2)}분</strong>
+          <p>${sessionMode === "review-queue" || sessionMode === "lesson-quiz" ? "남은 문항 기준" : "현재 세션 기준"}</p>
         </article>
       </section>
 
@@ -3121,6 +3160,9 @@ export async function handleUiAction(event, state, refresh) {
       clearReviewMode(state);
       resetQuizSession(state);
     }
+    if (route === "wrong-note") {
+      state.wrongNoteScope = "subject";
+    }
     if (routeButton.dataset.subjectId) {
       state.selectedSubjectId = routeButton.dataset.subjectId;
     }
@@ -3277,13 +3319,20 @@ export async function handleUiAction(event, state, refresh) {
     const currentProgress = getProgress();
     const planSummary = buildStudyPlanSummary(data, currentProgress);
     const currentTarget = currentProgress.currentDailyTarget || {};
-    // 현재 day가 완료됐으면(completedAt 있으면) 복습 미완료 여부와 무관하게 다음 날로 advance
-    const advancedProgress = (
+    const target = planSummary.dailyTarget;
+    const learningDone = target.lessonCount + target.questionCount > 0
+      && target.remainingLessonCount === 0
+      && target.remainingQuestionCount === 0;
+    const scopedReviewIds = currentTarget.targetReviewQueueIds?.length ? currentTarget.targetReviewQueueIds : null;
+    const hasReviews = !currentTarget.completedAt
+      && buildMixedReviewItems(data, currentProgress, { targetReviewQueueIds: scopedReviewIds }).length > 0;
+    const readyForNextDay = (
       currentTarget.completedAt
-      && Number(currentTarget.dayNo) === Number(planSummary.dailyTarget.dayNo)
+      && Number(currentTarget.dayNo) === Number(target.dayNo)
       && currentTarget.durationDays === planSummary.durationDays
-    )
-      ? advanceCurrentDailyTarget(currentTarget.dayNo, planSummary.durationDays)
+    ) || (learningDone && !hasReviews);
+    const advancedProgress = readyForNextDay
+      ? advanceCurrentDailyTarget(target.dayNo, planSummary.durationDays)
       : maybeCompleteCurrentDailyTarget(data, currentProgress);
     await startDailyLearning(data, advancedProgress, state);
     return;
@@ -3353,10 +3402,12 @@ export async function handleUiAction(event, state, refresh) {
     const reviewItem = state.quizSession?.mode === "review-queue"
       ? state.quizSession.reviewItems?.find((item) => item.questionId === actionButton.dataset.questionId)
       : null;
+    const sessionSourceType = reviewItem?.sourceType || state.quizSession?.sourceType || SUBJECT_QUIZ_SOURCE;
+    const usePerQuestionSubject = state.quizSession?.mode === "wrong-note" && sessionSourceType === SUBJECT_QUIZ_SOURCE;
     const metadata = reviewItem || state.quizSession
       ? {
-          sourceType: reviewItem?.sourceType || state.quizSession.sourceType,
-          sourceId: reviewItem?.sourceId || state.quizSession.sourceId,
+          sourceType: sessionSourceType,
+          ...(usePerQuestionSubject ? {} : { sourceId: reviewItem?.sourceId || state.quizSession.sourceId }),
           lessonId: reviewItem?.lessonId || state.quizSession.lessonId || null
         }
       : {
@@ -3411,11 +3462,6 @@ export async function handleUiAction(event, state, refresh) {
         };
         state.selectedQuestionId = remainingQuestionIds[0];
         state.quizResult = null;
-        updateDailyStudySession(state.quizSession.lessonId, {
-          stage: "quiz",
-          questionIds: remainingQuestionIds,
-          selectedQuestionId: state.selectedQuestionId
-        });
         await refresh();
         return;
       }
@@ -3426,8 +3472,11 @@ export async function handleUiAction(event, state, refresh) {
       const progress = getProgress();
       const planSummary = buildStudyPlanSummary(data, progress);
       const target = planSummary.dailyTarget;
-      const targetLessons = data.lessons.filter((lesson) => target.contentIds.includes(lesson.id));
-      if (target.totalTodayCount) {
+      if (
+        target.totalTodayCount
+        && target.remainingLessonCount === 0
+        && target.remainingQuestionCount === 0
+      ) {
         completeCurrentDailyTarget(target.dayNo, planSummary.durationDays);
       }
       navigate("home");
@@ -3455,6 +3504,11 @@ export async function handleUiAction(event, state, refresh) {
         };
         state.selectedQuestionId = remainingQuestionIds[0];
         state.quizResult = null;
+        updateDailyStudySession(lesson.id, {
+          stage: "quiz",
+          questionIds: remainingQuestionIds,
+          selectedQuestionId: state.selectedQuestionId
+        });
         await refresh();
         return;
       }
@@ -3492,6 +3546,8 @@ export async function handleUiAction(event, state, refresh) {
 
       resetQuizSession(state);
       state.quizResult = null;
+      const data = await loadAllData();
+      maybeCompleteCurrentDailyTarget(data, getProgress());
       navigate("wrong-note");
       return;
     }
@@ -3509,6 +3565,12 @@ export async function handleUiAction(event, state, refresh) {
 
   if (action === "toggle-bookmark") {
     toggleBookmark(actionButton.dataset.questionId);
+    await refresh();
+    return;
+  }
+
+  if (action === "clear-wrong-note-scope") {
+    state.wrongNoteScope = "subject";
     await refresh();
     return;
   }
@@ -3687,6 +3749,7 @@ export async function handleUiAction(event, state, refresh) {
       if (relatedQuestionIds.length) {
         const questionIds = startLessonQuizSession(state, progress, lesson);
         if (!questionIds.length) {
+          clearDailyStudySessionForLesson(item.lessonId);
           completeLessonQuizFlow(data, progress, state, lesson);
           return;
         }
@@ -3700,6 +3763,7 @@ export async function handleUiAction(event, state, refresh) {
         return;
       }
 
+      clearDailyStudySessionForLesson(item.lessonId);
       completeLessonQuizFlow(data, progress, state, lesson);
       return;
     }
@@ -3720,6 +3784,22 @@ export async function handleUiAction(event, state, refresh) {
     }
 
     if (!nextItem) {
+      const lesson = lessons.find((entry) => entry.id === activeLessonId);
+      if (lesson && isLessonConceptComplete(getProgress(), lesson.id)) {
+        markLessonMemorizationPassed(lesson.id);
+        state.memorizationResult = null;
+        const progress = getProgress();
+        const relatedQuestionIds = getRelatedQuestionIds(lesson);
+        if (relatedQuestionIds.length) {
+          const questionIds = startLessonQuizSession(state, progress, lesson);
+          if (questionIds.length) {
+            navigate("quiz");
+            return;
+          }
+        }
+        completeLessonQuizFlow(data, progress, state, lesson);
+        return;
+      }
       window.alert("현재 lesson의 마지막 암기 문항입니다.");
       state.memorizationResult = null;
       await refresh();
@@ -3752,6 +3832,7 @@ export async function handleUiAction(event, state, refresh) {
     await startMockExam(selectedMockExam);
     state.mockExamResult = null;
     await refresh();
+    window.scrollTo(0, 0);
     return;
   }
 
@@ -3763,7 +3844,16 @@ export async function handleUiAction(event, state, refresh) {
   }
 
   if (action === "select-exam-answer") {
-    selectExamAnswer(actionButton.dataset.questionId, event.target.value);
+    const activeExam = selectExamAnswer(actionButton.dataset.questionId, event.target.value);
+    const totalCount = activeExam?.questions?.length || 0;
+    const answeredCount = Object.keys(activeExam?.answers || {}).length;
+    const ratio = totalCount ? (answeredCount / totalCount) * 100 : 0;
+    const countEl = document.querySelector("[data-exam-answered-count]");
+    if (countEl) countEl.textContent = String(answeredCount);
+    const barEl = document.querySelector("[data-exam-progress-bar]");
+    if (barEl) barEl.style.width = `${ratio}%`;
+    const textEl = document.querySelector("[data-exam-progress-text]");
+    if (textEl) textEl.textContent = `${answeredCount}/${totalCount} 문항 응답`;
     return;
   }
 

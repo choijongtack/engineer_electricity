@@ -324,6 +324,13 @@ export function saveQuestionResult(questionId, selectedChoice, isCorrect, metada
     if (wrongEntry) {
       wrongEntry.reviewStatus = "cleared";
     }
+    if (reviewMode === "wrong-note" || reviewMode === "review-queue") {
+      progress.wrongAnswers.forEach((item) => {
+        if (item.questionId === questionId && item.reviewStatus === "pending") {
+          item.reviewStatus = "cleared";
+        }
+      });
+    }
     if (reviewMode === "wrong-note") {
       removeWrongNoteQuestion(progress, questionId);
     }

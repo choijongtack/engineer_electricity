@@ -212,9 +212,8 @@ pre {
 }
 
 .app-nav {
-  position: sticky;
-  top: 10px;
-  z-index: 4;
+  position: relative;
+  z-index: 2;
   display: flex;
   gap: 10px;
   flex-wrap: wrap;
@@ -620,6 +619,11 @@ pre {
   border: 1px solid rgba(181, 57, 3, 0.12);
 }
 
+.stitch-bookmark-button {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
 .full-width {
   width: 100%;
 }
@@ -770,10 +774,13 @@ label.stitch-option-card:has(input:checked) .stitch-option-index {
 
 .stitch-explanation-head {
   display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
   justify-content: space-between;
-  gap: 16px;
+  gap: 8px 16px;
   margin-bottom: 10px;
   font-weight: 700;
+  word-break: keep-all;
 }
 
 .stitch-rule-list {
@@ -850,6 +857,7 @@ label.stitch-option-card:has(input:checked) .stitch-option-index {
 
   .stitch-feature-card,
   .stitch-queue-card,
+  .stitch-queue-card.compact,
   .stitch-list-row,
   .stitch-question-head {
     grid-template-columns: 1fr;
@@ -1720,7 +1728,7 @@ label.stitch-option-card:has(input:checked) .stitch-option-index {
   /* Keep completion bars proportional: 100% is the full bar area, 78% is 0.78 of it. */
   height: calc(var(--stage1-bar-height) * 0.7);
   flex: 0 0 calc(var(--stage1-bar-height) * 0.7);
-  min-height: 14px;
+  min-height: 4px;
   border-radius: 5px 5px 0 0;
   background: var(--secondary);
 }
@@ -1741,12 +1749,17 @@ label.stitch-option-card:has(input:checked) .stitch-option-index {
   color: var(--muted);
 }
 
-.stage1-week-bar[style*="--stage1-completion:100%"] i {
-  background: #1f5968;
+.stage1-week-bar[data-state="empty"] i {
+  background: #e9e1d3;
 }
 
-.stage1-week-bar:nth-child(odd) i {
-  background: #e9e1d3;
+.stage1-week-bar[data-state="partial"] i {
+  background: var(--primary);
+}
+
+.stage1-week-bar[data-state="complete"] i,
+.stage1-week-bar[style*="--stage1-completion:100%"] i {
+  background: #1f5968;
 }
 
 .stage1-queue-card .stage1-card-heading {
@@ -2091,6 +2104,10 @@ label.stitch-option-card:has(input:checked) .stitch-option-index {
 .full-width {
   width: 100%;
   margin-top: 18px;
+}
+
+.stage1-action-stack .full-width {
+  margin-top: 0;
 }
 
 @media (max-width: 980px) {
@@ -2620,6 +2637,7 @@ label.stitch-option-card:has(input:checked) .stitch-option-index {
 
 .content-grid-main {
   grid-template-columns: minmax(0, 1.36fr) minmax(320px, 0.74fr);
+  align-items: start;
 }
 
 .route-concept .content-grid-main > .stack-column {
@@ -2630,8 +2648,9 @@ label.stitch-option-card:has(input:checked) .stitch-option-index {
   order: 2;
 }
 
-.route-concept .controls-card > label:first-child > span {
-  display: none;
+.route-concept .panel-card .tag-list {
+  max-height: 180px;
+  overflow-y: auto;
 }
 
 .section-head {
@@ -2771,12 +2790,20 @@ label.stitch-option-card:has(input:checked) .stitch-option-index {
 }
 
 .controls-card {
+  display: grid;
+  gap: 16px;
   border-radius: 24px;
   background: linear-gradient(180deg, rgba(255, 252, 248, 0.92), rgba(249, 243, 234, 0.92));
 }
 
 .controls-card.double-controls {
   grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+@media (max-width: 720px) {
+  .controls-card.double-controls {
+    grid-template-columns: 1fr;
+  }
 }
 
 .controls-card label {
@@ -2995,6 +3022,16 @@ label.stitch-option-card:has(input:checked) .stitch-option-index {
   grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 
+.summary-card .subject-accuracy-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+@media (max-width: 720px) {
+  .summary-card .subject-accuracy-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
 .metric-box span,
 .exam-top-grid span {
   color: var(--muted);
@@ -3123,22 +3160,23 @@ label.stitch-option-card:has(input:checked) .stitch-option-index {
 }
 
 .route-progress .stitch-page-content > .panel-card:nth-of-type(2) .eyebrow {
-  margin-bottom: 8px;
-  color: var(--text-strong);
-  font-family: "Space Grotesk", "IBM Plex Sans", sans-serif;
-  font-size: 1.65rem;
-  letter-spacing: -0.03em;
-  text-transform: none;
+  margin-bottom: 6px;
+  color: var(--primary);
+  font-family: "IBM Plex Sans", sans-serif;
+  font-size: 0.84rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
 }
 
 .route-progress .stitch-page-content > .panel-card:nth-of-type(2) h2 {
   margin: 0 0 8px;
-  color: var(--primary);
-  font-family: "IBM Plex Sans", sans-serif;
-  font-size: 15px;
+  color: var(--text-strong);
+  font-family: "Space Grotesk", "IBM Plex Sans", sans-serif;
+  font-size: 1.65rem;
   font-weight: 700;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
+  letter-spacing: -0.03em;
+  text-transform: none;
 }
 
 @media (max-width: 1080px) {
@@ -3511,9 +3549,7 @@ label.stitch-option-card:has(input:checked) .stitch-option-index {
     display: none;
   }
 
-  .stage1-shell .stage1-sidebar-item,
-  .stage1-shell .stitch-nav-item,
-  .stitch-shell .stitch-nav-item {
+  .stage1-shell .stage1-sidebar-item {
     flex: none;
     width: 100%;
     min-width: 0;
@@ -3521,6 +3557,21 @@ label.stitch-option-card:has(input:checked) .stitch-option-index {
     justify-content: center;
     gap: 3px;
     padding: 7px 5px;
+    border-radius: 12px;
+    font-size: 11px;
+    text-align: center;
+    white-space: nowrap;
+  }
+
+  .stage1-shell .stitch-nav-item,
+  .stitch-shell .stitch-nav-item {
+    flex: 0 0 auto;
+    width: auto;
+    min-width: 72px;
+    min-height: 48px;
+    justify-content: center;
+    gap: 5px;
+    padding: 7px 10px;
     border-radius: 12px;
     font-size: 11px;
     text-align: center;

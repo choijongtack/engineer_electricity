@@ -5,6 +5,25 @@ let currentUser = null;
 let authSubscription = null;
 let syncTimer = null;
 let lastQueuedProgress = null;
+let flushListenersAttached = false;
+
+function flushPendingSync() {
+  if (!lastQueuedProgress || !currentUser || !isFirebaseConfigured()) return;
+  const pending = lastQueuedProgress;
+  lastQueuedProgress = null;
+  window.clearTimeout(syncTimer);
+  syncTimer = null;
+  syncProgress(pending).catch((error) => {
+    console.warn("학습 기록을 Firebase에 즉시 저장하지 못했습니다.", error);
+  });
+}
+
+function ensureFlushListeners() {
+  if (flushListenersAttached || typeof window === "undefined") return;
+  flushListenersAttached = true;
+  window.addEventListener("pagehide", flushPendingSync);
+  window.addEventListener("beforeunload", flushPendingSync);
+}
 
 function progressDocumentPath(userId) {
   return PROGRESS_DOCUMENT.replace("{uid}", userId);
@@ -71,10 +90,13 @@ export async function signOutFromCloud() {
 export function queueProgressSync(progress) {
   if (!currentUser || !isFirebaseConfigured()) return;
 
+  ensureFlushListeners();
   lastQueuedProgress = structuredClone(progress);
   window.clearTimeout(syncTimer);
   syncTimer = window.setTimeout(() => {
-    syncProgress(lastQueuedProgress).catch((error) => {
+    const pending = lastQueuedProgress;
+    lastQueuedProgress = null;
+    syncProgress(pending).catch((error) => {
       console.warn("학습 기록을 Firebase에 저장하지 못했습니다.", error);
     });
   }, 500);
@@ -113,9 +135,29 @@ export async function loadCloudProgress() {
   return snapshot.data();
 }
 
+function hasLocalStudyData(progress) {
+  if (!progress) return false;
+  return (
+    (progress.completedLessons?.length || 0) > 0 ||
+    Object.keys(progress.solvedQuestions || {}).length > 0 ||
+    (progress.mockExamHistory?.length || 0) > 0
+  );
+}
+
 export async function syncProgressAfterLogin(initialProgress) {
   const remote = await loadCloudProgress();
   if (!remote?.progress) {
+    await syncProgress(initialProgress);
+    return initialProgress;
+  }
+
+  const localTime = Date.parse(initialProgress?.lastAccessAt || "");
+  const remoteTime = Date.parse(remote.progress?.lastAccessAt || "");
+  if (
+    hasLocalStudyData(initialProgress) &&
+    Number.isFinite(localTime) &&
+    (!Number.isFinite(remoteTime) || localTime > remoteTime)
+  ) {
     await syncProgress(initialProgress);
     return initialProgress;
   }

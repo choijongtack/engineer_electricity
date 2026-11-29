@@ -160,22 +160,22 @@ function normalizeText(value) {
     .normalize("NFC")
     .trim()
     .toLowerCase()
-    .replace(/\s+/g, " ")
     .replace(/[()]/g, "")
-    .replace(/[,:;./]/g, " ")
+    .replace(/[,:;./·]/g, " ")
+    .replace(/\s+/g, " ")
     .trim();
 }
 
 function splitMeaningParts(value) {
   return String(value || "")
     .normalize("NFC")
-    .split(/\s*(?:\+|=|<|>|,|\/|->)\s*/u)
+    .split(/\s*(?:\+|=|<|>|,|\/|->|→)\s*/u)
     .map(normalizeText)
     .filter((part) => part.length >= 2);
 }
 
 function hasOrderedRelation(value) {
-  return /(?:=|<|>|->)/u.test(String(value || ""));
+  return /(?:=|<|>|->|→)/u.test(String(value || ""));
 }
 
 function includesPartsInOrder(fullText, parts) {
@@ -199,13 +199,20 @@ function matchesShortAnswerCandidate(userAnswer, candidate) {
     return false;
   }
 
-  if (normalizedUser === normalizedCandidate) {
+  if (
+    normalizedUser === normalizedCandidate ||
+    normalizedUser.replace(/\s+/g, "") === normalizedCandidate.replace(/\s+/g, "")
+  ) {
     return true;
   }
 
   const candidateParts = splitMeaningParts(candidate);
   if (candidateParts.length < 2) {
-    return false;
+    return (
+      normalizedCandidate.length >= 2 &&
+      normalizedUser.includes(normalizedCandidate) &&
+      normalizedUser.length <= normalizedCandidate.length + 12
+    );
   }
 
   if (hasOrderedRelation(candidate)) {

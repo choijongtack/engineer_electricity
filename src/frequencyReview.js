@@ -102,9 +102,9 @@ export function buildMixedReviewItems(data, progress, options = {}) {
   const seenIds = new Set();
   const mixed = [];
 
-  takeUnique(mixed, wrongItems, wrongLimit, seenIds);
-  takeUnique(mixed, frequentItems, wrongLimit + frequentLimit, seenIds);
-  takeUnique(mixed, spacedItems, wrongLimit + frequentLimit + spacedLimit, seenIds);
+  takeUnique(mixed, wrongItems, Math.min(limit, mixed.length + wrongLimit), seenIds);
+  takeUnique(mixed, frequentItems, Math.min(limit, mixed.length + frequentLimit), seenIds);
+  takeUnique(mixed, spacedItems, Math.min(limit, mixed.length + spacedLimit), seenIds);
 
   if (mixed.length < limit) {
     takeUnique(mixed, [...wrongItems, ...spacedItems, ...frequentItems], limit, seenIds);
